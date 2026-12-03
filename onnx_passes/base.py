@@ -1,34 +1,129 @@
-# Path manipulation and directory creation: os.path.join, os.makedirs
 import os
-# Inspect python object, e.g., to test whether they are a module
 import inspect
+import yaml
+import time
 
-# Build a class hierarchy of ONNX passes starting from ABC
-from abc import ABC
-# Path to files or directories
+from pydantic import BaseModel
+from abc import ABC, abstractmethod
 from pathlib import Path
-# Type hints for annotating the interface
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
-# ONNX intermediate representation
 import onnx_ir as ir
+import numpy as np
 
 # Common cleanup passes already implemented in ONNX IR, used here without any
 # custom infrastructure.
 import onnx_ir.passes.common
 
-# Pass configuration and state tracking structures
-from onnx_passes.passes.config import Config
-from onnx_passes.passes.state import State
-
-# Link custom operators as functions into the graph
+from onnx_passes.config import Config
+from onnx_passes.eval import evaluate_model
+from onnx_passes.metrics import resolve_metric
 from onnx_passes.ops import link_ops
 
+from onnx_passes.analysis.summary import Summary
+from onnx_passes.analysis.profile import Time, Metrics
 
-# Exception indicating verification failure evaluating the model - currently
-# does not do add anything ontop the base Exception.
+
 class VerificationError(Exception):
+    """Exception indicating verification failure evaluating the model."""
     ...
+
+
+def enter_pass(model: ir.Model, p: "Pass"):
+    """Log a pass to the active_pass metadata of the model."""
+    model.meta.setdefault("active_passes", []).append(p)
+
+    if "passes_list" not in model.meta:
+        model.meta["passes_list"] = []
+
+    if "modified_by" not in model.meta:
+        model.meta["modified_by"] = []
+
+    if "verified_by" not in model.meta:
+        model.meta["verified_by"] = []
+
+    if "analyzed_by" not in model.meta:
+        model.meta["analyzed_by"] = []
+
+    if "profiled_by" not in model.meta:
+        model.meta["profiled_by"] = []
+
+
+def leave_pass(model: ir.Model, p: "Pass"):
+    """Remove the pass from the active_pass metadata of the model."""
+    if (active := model.meta["active_passes"].pop()) != p:
+        raise RuntimeError(
+            f"Tried to exit {p.identifier} while {active.identifier} is active"
+        )
+
+    model.meta.setdefault("passes_list", []).append(p.identifier)
+
+
+def active_pass(model: ir.Model) -> "Pass | None":
+    """Get the active_pass metadata from the model."""
+    if "active_passes" in model.meta:
+        return model.meta["active_passes"][-1]
+
+    return None
+
+
+def active_pass_id(model: ir.Model) -> str | None:
+    """Get the id (enumerating named passes) of the active pass."""
+    if "active_passes" in model.meta:
+        name = model.meta["active_passes"][-1].__class__.__name__
+        counter = len(model.meta.setdefault("passes_list", []))
+
+        return f"{counter:010d}-{name}"
+
+    return None
+
+
+def modified_by(model: ir.Model, p: "Pass"):
+    """Add the active pass to the modified_by metadata of the model."""
+    if (active := model.meta["active_passes"][-1]) != p:
+        raise RuntimeError(
+            f"Tried to log {p.identifier} while {active.identifier} is active"
+        )
+
+    model.meta.setdefault("modified_by", []).append(
+        (len(model.meta["passes_list"]), p.identifier)
+    )
+
+
+def verified_by(model: ir.Model, p: "Pass", result: Any):
+    """Add verification result the verified_by metadata of the model."""
+    if (active := model.meta["active_passes"][-1]) != p:
+        raise RuntimeError(
+            f"Tried to log {p.identifier} while {active.identifier} is active"
+        )
+
+    model.meta.setdefault("verified_by", []).append(
+        (len(model.meta["passes_list"]), p.identifier, result)
+    )
+
+
+def analyzed_by(model: ir.Model, p: "Pass", result: Any):
+    """Add analysis result the analyzed_by metadata of the model."""
+    if (active := model.meta["active_passes"][-1]) != p:
+        raise RuntimeError(
+            f"Tried to log {p.identifier} while {active.identifier} is active"
+        )
+
+    model.meta.setdefault("analyzed_by", []).append(
+        (len(model.meta["passes_list"]), p.identifier, result)
+    )
+
+
+def profiled_by(model: ir.Model, p: "Pass", result: Any):
+    """Add profiling result the profiled_by metadata of the model."""
+    if (active := model.meta["active_passes"][-1]) != p:
+        raise RuntimeError(
+            f"Tried to log {p.identifier} while {active.identifier} is active"
+        )
+
+    model.meta.setdefault("profiled_by", []).append(
+        (len(model.meta["passes_list"]), p.identifier, result)
+    )
 
 
 # Registry of ONNX pass implementations: Do not use directly, deriving from Pass
@@ -87,13 +182,14 @@ class Pass(ir.passes.PassBase, ABC):
 
         # Write to log when entering the pass: Always log the pass to the
         # metadata and if configured write to the output and store checkpoints
+        enter_pass(model, self)
+        t0 = time.time()
+
         if self.config.logging.verbose:
             print(f"Entering {self.identifier}")
 
         if self.config.logging.checkpoint:
             ir.save(model, f"before-{self.config.logging.checkpoint}")
-
-        model.meta.setdefault("passes", State()).log_pass(self)
 
         # Evaluate the precondition on the model, which raises an exception to
         # indicate failure. Pass through any PreconditionError and wrap all
@@ -161,14 +257,16 @@ class Pass(ir.passes.PassBase, ABC):
             # Make sure the directory exists...
             os.makedirs(path, exist_ok=True)
             # Mark this as the after-the-pass checkpoint
-            filename = os.path.join(path, f"{model.meta['passes'].id}.onnx")
+            filename = os.path.join(
+                path, f"{active_pass_id(result.model)}.onnx"
+            )
             # Save the model checkpoint
             ir.save(result.model, filename)
 
         # If the pass modified the model, apply the ONNX checker pass to check
         # the consistency of the model
         if result.modified:
-            model.meta.setdefault("passes", State()).log_modified_by(self)
+            modified_by(result.model, self)
 
             if self.config.logging.verbose:
                 print(f"Checking modified model after {self.identifier}")
@@ -202,9 +300,62 @@ class Pass(ir.passes.PassBase, ABC):
                 f"Verification of pass '{self.identifier}' failed"
             ) from e
 
-        # Final log message when leaving the pass
+        # Final log message when leaving the pass and collect profiling
+        # statistics into the metadata store if enabled.
         if self.config.logging.verbose:
             print(f"Leaving {self.identifier}")
+
+        t1 = time.time()
+
+        if self.config.profile:
+            # Measure pass application time and simple model summary statistics
+            # for profiling
+            profiled_by(result.model, self, Time(start=t0, end=t1))
+            profiled_by(result.model, self, Summary.from_model(result.model))
+
+            # If reference inputs and outputs are given for profiling, evaluate
+            # the model and calculate metrics
+            if not isinstance(self.config.profile, bool):
+                if self.config.profile.inputs and self.config.profile.expected:
+                    inputs = []
+                    expected = []
+
+                    for file_or_value in self.config.profile.inputs:
+                        if isinstance(file_or_value, Path | str):
+                            file_or_value = np.load(file_or_value)
+                        inputs.append(file_or_value)
+
+                    for file_or_value in self.config.profile.expected:
+                        if isinstance(file_or_value, Path | str):
+                            file_or_value = np.load(file_or_value)
+                        expected.append(file_or_value)
+
+                    produced, _ = evaluate_model(model, inputs)
+
+                    metrics = Metrics()
+
+                    for key in self.config.profile.metrics:
+                        function = resolve_metric(key)
+
+                        if isinstance(key, Callable):
+                            key = f"{key.__module__}.{key.__name__}"
+
+                        metrics.by_name[key] = function(produced, expected)
+
+                    profiled_by(result.model, self, metrics)
+
+            # Collect basic pass application statistics from the metadata state
+            # dictionary tracked via model metadata
+            result.model.metadata_props["passes"] = yaml.dump({
+                # Note: +1 as the currently active pass will only count after
+                # leaving
+                "total": len(result.model.meta["passes_list"]) + 1,
+                "modified_by": len(result.model.meta["modified_by"]),
+                "verified_by": len(result.model.meta["verified_by"]),
+                "analyzed_by": len(result.model.meta["analyzed_by"]),
+            }, sort_keys=False)
+
+        leave_pass(result.model, self)
 
         return result
 
@@ -344,8 +495,8 @@ def resolve_module(identifier: str):
             return None
 
 
-def _give_canonical_names(model: ir.Model,
-                          inplace: bool = True) -> ir.passes.PassResult:
+def give_canonical_names(model: ir.Model,
+                         inplace: bool = True) -> ir.passes.PassResult:
     """Assigns canonical names to all nodes and values in the model graph."""
 
     # Optionally apply this to a deep copy of the model and keep the original
@@ -424,7 +575,7 @@ def _give_canonical_names(model: ir.Model,
     return ir.passes.PassResult(model, modified)
 
 
-def _cleanup(model: ir.Model, inplace: bool = True) -> ir.passes.PassResult:
+def cleanup(model: ir.Model, inplace: bool = True) -> ir.passes.PassResult:
     """Performs basic cleanup of the model graph."""
 
     # Optionally cleanup a deep copy of the model and keep the original
@@ -432,7 +583,7 @@ def _cleanup(model: ir.Model, inplace: bool = True) -> ir.passes.PassResult:
     if not inplace:
         model = model.clone(deep_copy=True)
 
-    cleanup = ir.passes.PassManager([
+    cleanup_passes = ir.passes.PassManager([
         ir.passes.common.TopologicalSortPass(),
         ir.passes.common.IdentityEliminationPass(),
         ir.passes.common.RemoveUnusedNodesPass(),
@@ -448,10 +599,8 @@ def _cleanup(model: ir.Model, inplace: bool = True) -> ir.passes.PassResult:
         ir.passes.common.ShapeInferencePass()
     ])
 
-    result = cleanup(model)
-
-    if result.modified:
-        result = _give_canonical_names(result.model, inplace=True)
+    result = cleanup_passes(model)
+    result = give_canonical_names(result.model, inplace=True)
 
     return result
 
@@ -478,12 +627,76 @@ class Transformation(Pass, ABC):
 
             link_ops(result.model)
 
-            _cleanup(result.model, inplace=True)
-            _give_canonical_names(result.model, inplace=True)
+            cleanup(result.model, inplace=True)
+            give_canonical_names(result.model, inplace=True)
 
             return ir.passes.PassResult(result.model, True)
 
         return result
+
+
+# Dictionary of known metadata keys as claimed by Analysis passes: Used to keep
+# track of a unique assignment of keys to passes
+_metadata_keys = {}
+
+
+class Analysis(Pass, ABC):
+    """Base class for deriving analysis passes not modifying the model."""
+
+    def __init__(self, config: Config = Config()):
+        super().__init__(config)
+
+        # Ensure each metadata_key is used by exactly one analysis pass, the
+        # first one to register claims the key.
+        if self.metadata_key in _metadata_keys:
+            if (other := _metadata_keys[self.metadata_key]) != self.identifier:
+                raise RuntimeError(
+                    f"{self.identifier}: metadata_key '{self.metadata_key}' is"
+                    f" already used by {other}"
+                )
+
+        _metadata_keys[self.metadata_key] = self.identifier
+
+    @property
+    def metadata_key(self):
+        """Model serialized metadata key to store analysis results."""
+        return self.__class__.__name__.lower()
+
+    @property
+    def in_place(self) -> bool:
+        return True
+
+    @property
+    def changes_input(self) -> bool:
+        return True
+
+    @abstractmethod
+    def analyze(self, model: ir.Model) -> Any:
+        """Collect any analysis result from the model."""
+        ...
+
+    def call(self, model: ir.Model) -> ir.passes.PassResult:
+        # Log the analysis results to the non-serialized metadata store as is,
+        # i.e., as any python object to be pickled at the end.
+        if (result := self.analyze(model)) is None:
+            return ir.passes.PassResult(model, False)
+
+        analyzed_by(model, self, result)
+
+        # Convert the results to YAML format for serialization as a serialized
+        # string in the model metadata_props and printed to console.
+        if isinstance(result, BaseModel):
+            result = result.model_dump(exclude_defaults=True)
+
+        result = yaml.dump(result, sort_keys=False)
+        model.metadata_props[self.metadata_key] = result
+
+        if self.config.logging.verbose:
+            print(f"\n{result}")
+
+        # Analysis passes never change the model (changing metadata annotations
+        # are not considered as changing the model).
+        return ir.passes.PassResult(model, False)
 
 
 class Sequential(Pass, ABC):
@@ -534,234 +747,3 @@ class Sequential(Pass, ABC):
             modified = modified or result.modified
 
         return ir.passes.PassResult(result.model, modified)
-
-
-# Pattern-based graph rewriting implemented in ONNX Script
-import onnxscript.rewriter as rewriter
-
-
-def getattr_v(obj: object, name: str, version: int) -> Any:
-    """Get named attribute with ONNX-style version resolution."""
-    for v in range(version, -1, -1):
-        try:
-            return getattr(obj, f"{name}_v{v}")
-        except AttributeError:
-            pass
-
-    return getattr(obj, name)
-
-
-class RewriteRule(Transformation, ABC):
-    """Base class for pattern-based rewrite rule transformation passes."""
-
-    def check(self, *args, **kwargs) -> rewriter.MatchResult:  # noqa: static
-        """Match condition to decide whether to rewrite the matched pattern."""
-        return rewriter.MatchResult()
-
-    @property
-    def commute(self) -> bool:
-        """Allow patterns of commutative ops to commute."""
-        return False
-
-    def rule(self, model: ir.Model | None = None):
-        """Assembles the rewrite rule pass from the class definition."""
-
-        # Versioned lookup of rewrite rules if a model with an opset import for
-        # the standard domain is given
-        version = model.opset_imports[""] if model is not None else -1
-
-        try:
-            pattern = getattr_v(self, "pattern", version)
-            check = getattr_v(self, "check", version)
-            rewrite = getattr_v(self, "rewrite", version)
-        except AttributeError:
-            return None
-
-        def _check(op, *args, **kwargs):
-            """Check to prevent rewriting inside functions."""
-            if isinstance(op.graph_or_function, ir.Function):
-                return False
-            return check(op, *args, **kwargs)
-
-        rule = (pattern, rewrite, _check)
-
-        return rewriter.RewriteRule(
-            *rule, remove_nodes=False, verbose=self.config.logging.verbose
-        )
-
-    def call(self, model: ir.Model) -> ir.passes.PassResult:
-        """Applies the rewrite rule to the model."""
-        if (rule := self.rule(model)) is not None:
-            rule = rewriter.RewriteRuleSet([rule], commute=self.commute)
-            return rewriter.RewritePass(rule)(model)
-
-        if self.config.logging.verbose:
-            print(
-                f"Skipping {self.identifier}: No applicable rule for"
-                f" v{model.opset_imports['']} of the standard opset"
-            )
-
-        return ir.passes.PassResult(model, False)
-
-
-# Partial application of function used to partially modify pattern-based rule
-# set definitions
-from functools import partial
-
-
-class RewriteRuleSet(Transformation, ABC):
-    """Base class for pattern-based rewrite rule set transformation passes."""
-
-    @staticmethod
-    def check() -> Iterable[Callable[..., rewriter.MatchResult]]:
-        """Match conditions to decide whether to rewrite a matched pattern."""
-        return []
-
-    @property
-    def commute(self) -> bool:
-        """Allow patterns of commutative ops to commute."""
-        return False
-
-    def rules(self, model: ir.Model | None = None):
-        """Assembles the rewrite rule set pass from the class definition."""
-
-        # Versioned lookup of rewrite rules if a model with an opset import for
-        # the standard domain is given
-        version = model.opset_imports[""] if model is not None else -1
-
-        try:
-            pattern = getattr_v(self, "pattern", version)
-            check = getattr_v(self, "check", version)
-            rewrite = getattr_v(self, "rewrite", version)
-        except AttributeError:
-            return None
-
-        def _check(check, op, *args, **kwargs):  # noqa: Duplicate
-            """Check to prevent rewriting inside functions."""
-            if isinstance(op.graph_or_function, ir.Function):
-                return False
-            return check(op, *args, **kwargs)
-
-        def default_check(op, *args, **kwargs):
-            return True
-
-        check = [partial(_check, check) for check in check()]
-
-        pattern = list(pattern())
-        rewrite = list(rewrite())
-
-        if len(check) < len(pattern):
-            check = [*check, *[partial(_check, default_check) for _ in pattern]]
-
-        rules = zip(pattern, rewrite, check)
-
-        return [
-            rewriter.RewriteRule(
-                *rule, remove_nodes=False, verbose=self.config.logging.verbose
-            )
-            for rule in rules
-        ]
-
-    def call(self, model: ir.Model) -> ir.passes.PassResult:
-        """Applies the rewrite rule set to the model."""
-        if (rules := self.rules(model)) is not None:
-            rules = rewriter.RewriteRuleSet(rules, commute=self.commute)
-            return rewriter.RewritePass(rules)(model)
-
-        if self.config.logging.verbose:
-            print(
-                f"Skipping {self.identifier}: No applicable rules for"
-                f" v{model.opset_imports['']} of the standard opset"
-            )
-
-        return ir.passes.PassResult(model, False)
-
-
-class RewriteRuleSetTemplate(RewriteRuleSet, ABC):
-    """Template of pattern-based rewrite rule set transformation passes."""
-
-    patterns: tuple
-    rewrites: tuple | None = None
-
-    def check(self, *args, **kwargs) -> rewriter.MatchResult:  # noqa: static
-        """Match condition to decide whether to rewrite the matched pattern."""
-        return rewriter.MatchResult()
-
-    def rules(self, model: ir.Model | None = None):
-        """Assembles the rewrite rule set pass from the class definition."""
-
-        # Versioned lookup of rewrite rules if a model with an opset import for
-        # the standard domain is given
-        version = model.opset_imports[""] if model is not None else -1
-
-        try:
-            pattern = getattr_v(self, "pattern", version)
-            check = getattr_v(self, "check", version)
-            rewrite = getattr_v(self, "rewrite", version)
-        except AttributeError:
-            return None
-
-        # Instantiate the pattern/check/rewrite templates for all patterns
-        # listed in the template specialization
-        patterns = self.__class__.patterns
-        rewrites = self.__class__.rewrites
-
-        if rewrites is None:
-            rewrites = patterns
-
-        if len(patterns) != len(rewrites):
-            raise SyntaxError(
-                f"Number of patterns and rewrites for instantiation of"
-                f" RewriteRuleSetTemplate {self.identifier} does not match."
-            )
-
-        pattern = [partial(pattern, _pattern) for _pattern in patterns]
-        rewrite = [partial(rewrite, _rewrite) for _rewrite in rewrites]
-
-        check = len(patterns) * [check]
-
-        def _check(check, op, *args, **kwargs):  # noqa: Duplicate
-            """Check to prevent rewriting inside functions."""
-            if isinstance(op.graph_or_function, ir.Function):
-                return False
-            return check(op, *args, **kwargs)
-
-        check = [partial(_check, check) for check in check]
-
-        rules = zip(pattern, rewrite, check)
-
-        return [
-            rewriter.RewriteRule(
-                *rule, remove_nodes=False, verbose=self.config.logging.verbose
-            )
-            for rule in rules
-        ]
-
-
-class RewriteAsConstant(RewriteRule, ABC):
-    """Template to rewrite a pattern by expanding a matching constant.
-
-    Instantiations of the template must implement the pattern according to the
-    RewriteRule with an _outputs=["out"] matched on the final node.
-    """
-
-    constant: Any
-
-    @staticmethod
-    def check(context, *args, out, **kwargs):
-        if out.shape is not None and out.shape.is_static():
-            return out.dtype is not None
-        return False
-
-    def rewrite(self, op, *args, out, **kwargs):
-        return op.Expand(
-            op.Cast(
-                op.Constant(value=ir.tensor(self.constant)),
-                to=out.dtype.value
-            ),
-            op.Constant(
-                value_ints=ir.Attr(
-                    "value_ints", ir.AttributeType.INTS, out.shape[:]
-                )
-            )
-        )
