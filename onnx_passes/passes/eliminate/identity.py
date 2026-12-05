@@ -218,6 +218,10 @@ class EliminateIdentityMax_v1(EliminateIdentity, Verify):
 def identity_matrix(_, matrix: ir.Value):
     """Value level checker for the identity matrix in any dimensions."""
 
+    # Without shape information this cannot be matched as an identity matrix
+    if matrix.shape is None:
+        return False
+
     # Try to unpack the shapes, raises ValueError if there are not enough
     # dimensions to unpack (identity matrix needs at least 2 dimensions)
     try:
