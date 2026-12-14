@@ -21,7 +21,7 @@ requires-python = ">=3.11"
 # requirements.txt
 dependencies = [
     "onnx>=1.17.0",
-    "onnx-ir>=0.1.15",
+    "onnx-ir>=1.2.0",
     "onnxscript>=0.7.0",
     "netron>=8.0.0",
     "PyYAML>=6.0.0",

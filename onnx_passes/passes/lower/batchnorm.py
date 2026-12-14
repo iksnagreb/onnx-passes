@@ -76,7 +76,7 @@ class LowerBatchNormalizationToMulAdd_v1(RewriteRule, Verify):
 # Note: The following is merely a workaround until the potential endless cycle
 # between default attributes and unused removal is resolved:
 #
-#   See https://github.com/onnx/ir-py/issues/507 for details
+#   See https://github.com/onnx/ir-py/issues/507 for details, onnx-ir>=1.2.0
 #
 # Still, BatchNormalization lowering must be applied to any model that contains
 # at least one inference-mode BatchNormalization before further normalization
