@@ -688,7 +688,20 @@ class Analysis(Pass, ABC):
         if isinstance(result, BaseModel):
             result = result.model_dump(exclude_defaults=True)
 
-        result = yaml.dump(result, sort_keys=False)
+        # Render NumPy arrays as lists and do not generate aliases/references
+        # for repeated YAML structures.
+        def ndarray_representer(dumper: yaml.Dumper, array: np.ndarray):
+            if isinstance(array := array.tolist(), list):
+                return dumper.represent_list(array)
+            return dumper.represent_data(array)
+
+        yaml.add_representer(np.ndarray, ndarray_representer)
+
+        class Dumper(yaml.Dumper):
+            def ignore_aliases(self, data):
+                return True
+
+        result = yaml.dump(result, Dumper=Dumper, sort_keys=False)
         model.metadata_props[self.metadata_key] = result
 
         if self.config.logging.verbose:
