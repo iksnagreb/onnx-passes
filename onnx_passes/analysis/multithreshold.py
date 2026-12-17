@@ -152,6 +152,14 @@ class MultiThresholdRange(BaseModel, use_attribute_docstrings=True):
                             )
                         )
 
+                        thresholds = np.broadcast_to(
+                            thresholds,
+                            np.broadcast_shapes(
+                                weights.shape,
+                                thresholds.shape
+                            )
+                        )
+
                         # Sort steps into increasing order of thresholds, such
                         # that the cumulative sum over weights describes the
                         # output levels of the function.
@@ -220,6 +228,14 @@ class MultiThresholdMonotonicity(BaseModel, use_attribute_docstrings=True):
 
                         weights = np.broadcast_to(
                             weights,
+                            np.broadcast_shapes(
+                                weights.shape,
+                                thresholds.shape
+                            )
+                        )
+
+                        thresholds = np.broadcast_to(
+                            thresholds,
                             np.broadcast_shapes(
                                 weights.shape,
                                 thresholds.shape
