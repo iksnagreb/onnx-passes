@@ -307,42 +307,25 @@ class Pass(ir.passes.PassBase, ABC):
 
         t1 = time.time()
 
-        if self.config.profile:
-            # Measure pass application time and simple model summary statistics
-            # for profiling
+        # Profile after pass application if enabled: Always logs pass execution
+        # time, followed by either a selection of analysis passes (without graph
+        # annotation) or model summary statistics.
+        if self.config.analysis.profile:
             profiled_by(result.model, self, Time(start=t0, end=t1))
-            profiled_by(result.model, self, Summary.from_model(result.model))
 
-            # If reference inputs and outputs are given for profiling, evaluate
-            # the model and calculate metrics
-            if not isinstance(self.config.profile, bool):
-                if self.config.profile.inputs and self.config.profile.expected:
-                    inputs = []
-                    expected = []
+            if not isinstance(self.config.analysis.profile, bool):
+                metrics = Metrics()
 
-                    for file_or_value in self.config.profile.inputs:
-                        if isinstance(file_or_value, Path | str):
-                            file_or_value = np.load(file_or_value)
-                        inputs.append(file_or_value)
+                for metric in self.config.analysis.profile.metrics:
+                    for metric_pass in resolve_passes(metric):
+                        metric_pass: Analysis = metric_pass(self.config)  # noqa
+                        analysis = metric_pass.analyze(model)
 
-                    for file_or_value in self.config.profile.expected:
-                        if isinstance(file_or_value, Path | str):
-                            file_or_value = np.load(file_or_value)
-                        expected.append(file_or_value)
+                        metrics.by_name[metric_pass.identifier] = analysis
+            else:
+                metrics = Summary.from_model(result.model)
 
-                    produced, _ = evaluate_model(model, inputs)
-
-                    metrics = Metrics()
-
-                    for key in self.config.profile.metrics:
-                        function = resolve_metric(key)
-
-                        if isinstance(key, Callable):
-                            key = f"{key.__module__}.{key.__name__}"
-
-                        metrics.by_name[key] = function(produced, expected)
-
-                    profiled_by(result.model, self, metrics)
+            profiled_by(result.model, self, metrics)
 
             # Collect basic pass application statistics from the metadata state
             # dictionary tracked via model metadata
@@ -385,7 +368,7 @@ class Pass(ir.passes.PassBase, ABC):
 from importlib import import_module
 
 
-def resolve_passes(identifier: Any):
+def resolve_passes(identifier: Any) -> list[type[Pass]]:
     """Resolves a passes from the identifier string."""
 
     # Pass through already resolved pass classes and resolve module instances by
