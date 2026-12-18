@@ -1,6 +1,7 @@
 from onnx_passes.passes.base import Sequential
 
 from onnx_passes.passes import reorder
+from onnx_passes.passes import fold_constants
 
 from onnx_passes.passes.normalize import anf
 
@@ -9,6 +10,7 @@ from onnx_passes.passes.multithreshold import absorb
 from onnx_passes.passes.multithreshold import normalize
 from onnx_passes.passes.multithreshold import fuse
 from onnx_passes.passes.multithreshold import decompose
+from onnx_passes.passes.multithreshold import single
 
 
 class ConvertToMultiThresholds_v1(Sequential):
@@ -59,6 +61,22 @@ class NormalizeMultiThresholds_v1(Sequential):
     exhaustive = True
 
 
+class FinalizeMultiThresholds_v1(Sequential):
+    """Infer MultiThreshold operators from remaining bare unit steps.
+
+    Single steps, e.g., from bipolar quantizers, lose their threshold reduction
+    during conversion and optimization and are not picked up by normalization.
+    Must run after normalization, as the single-step inference would otherwise
+    also match the steps inside not yet normalized multi-threshold subgraphs.
+    """
+
+    passes = [
+        single,
+        # Fold the threshold parameter reshaping into the constant thresholds
+        fold_constants
+    ]
+
+
 class CompileToMultiThresholds_v1(Sequential):
     """Compile quantized activation paths to MultiThreshold functions.
 
@@ -72,6 +90,8 @@ class CompileToMultiThresholds_v1(Sequential):
     3. Threshold normalization from ANF to fused MultiThreshold custom operator
        and specific optimizations: sorting, deduplication, elimination of dead
        thresholds and parameter tensor unbroadcasting.
+    4. Single-step finalization inferring MultiThreshold operators from bare
+       unit steps left over after normalization, e.g., from bipolar quantizers.
 
     See https://arxiv.org/abs/2610.21825
     """
@@ -79,5 +99,6 @@ class CompileToMultiThresholds_v1(Sequential):
     passes = [
         ConvertToMultiThresholds_v1,
         OptimizeMultiThresholds_v1,
-        NormalizeMultiThresholds_v1
+        NormalizeMultiThresholds_v1,
+        FinalizeMultiThresholds_v1
     ]
