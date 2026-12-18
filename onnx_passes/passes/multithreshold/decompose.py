@@ -65,11 +65,21 @@ class DecomposeIntoUnitStepsMultiThresholds_v1(RewriteRule, Verify):
 
             unique.append(channel)
 
-            import math
+            # The smallest weight sets the scale: Keep dividing this until we
+            # find a unit that yields the best approximation of all steps.
+            values = np.unique(np.abs(np.asarray(list(channel.values()))))
+            values = values[np.nonzero(values)].reshape(-1, 1)
+            scale = np.min(values)
 
-            scales.append(
-                math.gcd(*(round(x / 1e-15) for x in channel.values())) * 1e-15
-            )
+            # To not blow up the number of steps, limit the number of divisions
+            # of the smallest weight to single precision floating-point.
+            steps = int(10 ** np.floor(6 + np.log10(scale)))
+
+            # Generate all candidate fractions of the scale and select the one
+            # with the smallest maximum absolute error weights reconstruction.
+            s = np.asarray([float(scale) / x for x in range(1, steps)])
+            index = np.abs(np.round(values / s) * s - values).max(0).argmin()
+            scales.append(float(s[index]))
 
         for channel, scale in zip(unique, scales):
             for threshold, weight in channel.items():
