@@ -1,83 +1,42 @@
-# Build a class hierarchy of ONNX passes starting from ABC
 from abc import ABC
-# Path to files or directories
 from pathlib import Path
-# Type hints for annotating dataclass members
-from typing import Any, Callable
-# Verification styles are selected via enums
+from dataclasses import dataclass, field
+from typing import Any
 from enum import Enum
 
-# ONNX intermediate representation
 import onnx_ir as ir
-# Numpy arrays are used for verification inputs/outputs
 import numpy as np
 
-# Use the ONNX reference evaluator to evaluate the model for verification
-from onnx.reference import ReferenceEvaluator
-
-# Pass configuration and state tracking structures and the base class for all
-# passes
-from onnx_passes.passes.config import Config
-from onnx_passes.passes.state import State
-from onnx_passes.passes.base import Pass, VerificationError
-
-from onnx_passes.ops import link_ops
+from onnx_passes.config import Config
+from onnx_passes.base import Pass, VerificationError, verified_by
+from onnx_passes.eval import evaluate_model
+from onnx_passes.metrics import resolve_metric
 
 
-def _evaluate_model(model: ir.Model, inputs: list[Any]):
-    """Evaluates the model using the ONNX reference evaluator."""
+@dataclass(frozen=True)
+class VerifyResult:
+    """Verification results.
 
-    # Link all missing custom operator functions from out domains into the model
-    # graph
-    model = link_ops(model)
+    Attributes
+    ----------
+    inputs : list[Any]
+        Model inputs used for verification
+    outputs : list[Any]
+        Model outputs produced by verification
+    expected : list[Any]
+        Model outputs expected for verification
+    context : dict[str, Any] | None = None
+        Optional full execution context from verification
+    metrics : dict[str, Any] | None = None
+        Optional metrics from metric-based verification
+    """
 
-    # Fill the execution context with the input values assuming they
-    # correspond to the model graph inputs in correct order
-    context = {}
+    inputs: list[Any]
+    outputs: list[Any]
+    expected: list[Any]
 
-    for tensor, value in zip(model.graph.inputs, inputs):
-        if (dtype := tensor.dtype) is not None:
-            value = np.asarray(value, dtype.numpy())
-        context[tensor.name] = np.asarray(value)
-
-    # Use the ONNX reference evaluator to execute the model on the context
-    # collecting named outputs into the context as well
-    session = ReferenceEvaluator(ir.to_proto(model))
-    context = session.run(None, context, intermediate=True)
-
-    # Collect the outputs from the execution context assuming they
-    # correspond to the model graph outputs in correct order
-    outputs = []
-
-    for tensor in model.graph.outputs:
-        outputs.append(np.asarray(context[tensor.name]))  # noqa: Not None...?
-
-    return outputs, context
-
-
-# Use importlib for dynamic imports
-from importlib import import_module
-
-
-def _resolve_metric(identifier: str | Callable):
-    """Resolves the metric evaluation function from the identifier."""
-
-    # Pass through already resolved callables
-    if isinstance(identifier, Callable):
-        return identifier
-
-    identifier: str = str(identifier)
-
-    # First try to look up the function in the global scope, if it is not there,
-    # try interpreting the identifier as a fully qualified name
-    try:
-        return globals()[identifier]
-    except KeyError:
-        try:
-            *module, function = identifier.split(".")
-            return getattr(import_module(".".join(module)), function)
-        except ValueError or KeyError or ModuleNotFoundError:
-            raise KeyError(f"Could not resolve metric: {identifier}")
+    context: dict[str, Any] | None = field(default=None)
+    metrics: dict[str, Any] | None = field(default=None)
 
 
 class Verify(Pass, ABC):
@@ -164,7 +123,7 @@ class Verify(Pass, ABC):
             # Use the ONNX reference evaluator to execute the expected model on
             # the inputs collecting expected outputs
             try:
-                self._expected, _ = _evaluate_model(
+                self._expected, _ = evaluate_model(
                     self._expected_model, self._inputs
                 )
             except RuntimeError as e:
@@ -175,7 +134,7 @@ class Verify(Pass, ABC):
         # Use the ONNX reference evaluator to execute the model on the inputs
         # collecting outputs and the full execution context as well
         try:
-            self._outputs, context = _evaluate_model(result.model, self._inputs)
+            self._outputs, context = evaluate_model(result.model, self._inputs)
         except RuntimeError as e:
             raise VerificationError(
                 f"Verification of pass '{self.identifier}' failed"
@@ -192,7 +151,7 @@ class Verify(Pass, ABC):
 
         if self._method == Verify.Method.METRIC:
             for metric in self.config.verify.metrics:  # noqa: Not None
-                function = _resolve_metric(key := metric.function)
+                function = resolve_metric(key := metric.function)
 
                 if not isinstance(key, str):
                     key = f"{key.__module__}.{key.__name__}"  # noqa: __module__
@@ -201,9 +160,12 @@ class Verify(Pass, ABC):
 
         # Log the verification inputs and outputs to the metadata for debugging
         # before evaluating the condition and potentially raising expections
-        result.model.meta.setdefault("passes", State()).log_verified_by(
+        verified_by(
+            result.model,
             self,
-            self._inputs, self._outputs, self._expected, context, **metrics
+            VerifyResult(
+                self._inputs, self._outputs, self._expected, context, metrics
+            )
         )
 
         # Compare for *strict* equality of *all* values from *all* outputs
@@ -282,53 +244,3 @@ def metric(cls):
     cls._method = Verify.Method.METRIC
 
     return cls
-
-
-@metric
-class VerifyMetrics_v1(Verify):
-    """Metric-based verification of the model without actually modifying."""
-
-    @property
-    def in_place(self) -> bool:
-        return True
-
-    @property
-    def changes_input(self) -> bool:
-        return True
-
-    def call(self, model: ir.Model) -> ir.passes.PassResult:
-        return ir.passes.PassResult(model, True)
-
-
-def max_abs_error(produced: list, expected: list) -> float:
-    """Calculate the maximum absolute error between each pair of elements."""
-
-    try:
-        return max(np.max(np.abs(x - y)) for x, y in zip(produced, expected))
-    except TypeError:
-        # Try fallback interpreting all values as 32-bit floats
-        produced = [x.astype(np.float32) for x in produced]
-        expected = [y.astype(np.float32) for y in expected]
-
-        return max(np.max(np.abs(x - y)) for x, y in zip(produced, expected))
-
-
-def accuracy(produced: list, expected: list) -> float:
-    """Calculate top-1 classification accuracy for produced probabilities.
-
-    This implementation assumes the model produces a single output tensor with
-    class probabilities along its final axis. Preceding axes may be spatial or
-    batch dimensions and will be flattened.
-    """
-
-    # Assuming a single global output from the model, unwrap the produced and
-    # expected list. If the shape of the expected classes indicates these are
-    # class probabilities as well, summarize these first.
-    probabilities, classes = produced[0], expected[0]
-
-    if classes.shape == probabilities.shape:
-        classes = classes.argmax(axis=-1)
-
-    predictions = probabilities.argmax(axis=-1)
-
-    return float(np.sum(predictions == classes)) / classes.size
