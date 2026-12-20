@@ -249,7 +249,7 @@ class MultiThresholdMonotonicity(BaseModel, use_attribute_docstrings=True):
                         weights = np.take_along_axis(weights, order, axis=-1)
                         weights = np.astype(weights, np.float64)
 
-                        weights = np.pad(weights, {-1: (1, 0)})
+                        weights = np.sign(np.pad(weights, {-1: (1, 0)}))
                         difference = weights[..., 1:] - weights[..., :-1]
 
                         monotonicity.increasing_segments[node.name] = int(
