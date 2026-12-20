@@ -4,10 +4,10 @@ import yaml
 import time
 
 from pydantic import BaseModel
+from pydantic_settings import CliApp, BaseSettings
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable
-
+from typing import Any
 import onnx_ir as ir
 import numpy as np
 
@@ -16,8 +16,6 @@ import numpy as np
 import onnx_ir.passes.common
 
 from onnx_passes.config import Config
-from onnx_passes.eval import evaluate_model
-from onnx_passes.metrics import resolve_metric
 from onnx_passes.ops import link_ops
 
 from onnx_passes.analysis.summary import Summary
@@ -166,7 +164,7 @@ class Pass(ir.passes.PassBase, ABC):
     def identifier(self):
         return f"{self.__class__.__module__}.{self.__class__.__name__}"
 
-    def __init__(self, config: Config = Config()):
+    def __init__(self, config=Config()):
         """Initializes the pass with a pass configuration."""
         self.config = config
 
@@ -743,3 +741,33 @@ class Sequential(Pass, ABC):
             modified = modified or result.modified
 
         return ir.passes.PassResult(result.model, modified)
+
+
+class Configurable(Pass, ABC):
+    """Base class for passes configurable via custom pydantic settings.
+
+    Attributes
+    ----------
+    settings_key : str
+        Settings key in global pass configuration.
+    settings : type[BaseSettings]
+        Settings type derived from pydantic BaseSettings.
+    """
+
+    settings_key: str
+    settings: type[BaseSettings]
+
+    def __init__(self, config: Config = Config()):
+        super().__init__(config)
+
+        # First try to load existing settings from the global configuration, if
+        # the settings_key is present.
+        settings = {}
+
+        if hasattr(self.config, self.settings_key):
+            settings = getattr(self.config, self.settings_key)
+
+        # Update settings by running a pydantic CliApp and writing back into the
+        # global configuration at the settings_key.
+        settings = CliApp.run(self.settings, **settings)
+        setattr(self.config, self.settings_key, settings)
