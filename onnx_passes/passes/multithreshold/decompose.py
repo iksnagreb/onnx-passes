@@ -7,6 +7,8 @@ from onnx_passes.ops import DOMAIN as CUSTOM_DOMAIN
 import onnx_ir as ir
 import numpy as np
 
+import math
+
 
 @tolerance
 class DecomposeIntoUnitStepsMultiThresholds_v1(RewriteRule, Verify):
@@ -81,9 +83,15 @@ class DecomposeIntoUnitStepsMultiThresholds_v1(RewriteRule, Verify):
             index = np.abs(np.round(values / s) * s - values).max(0).argmin()
             scales.append(float(s[index]))
 
-        for channel, scale in zip(unique, scales):
+        for i, (channel, scale) in enumerate(zip(unique, scales)):
             for threshold, weight in channel.items():
                 channel[threshold] = round(weight / scale)
+
+            if (gcd := math.gcd(*channel.values())) > 1:
+                for threshold, weight in channel.items():
+                    channel[threshold] = round(weight / gcd)
+
+                scales[i] *= gcd
 
         # Convert each channel to a list of (threshold, weight) pairs: Dead
         # thresholds inserted below repeat an already present threshold, which
