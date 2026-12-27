@@ -1,0 +1,25 @@
+quantization:
+  quantizer: qonnx
+  per_op_type:
+    Gelu:
+      quantize_outputs: true
+      bitwidth: 8
+  per_value:
+    global_input__0:
+      bitwidth: 16
+      axes: [ -1 ]
+analysis:
+  inputs:
+    - inp.npy
+  expected:
+    - out.npy
+verify:
+  metrics:
+    - function: max_abs_error
+      range: [ 0, 1e-2 ]
+  tolerance:
+    atol: 1e-2
+  inputs:
+    - inp.npy
+  expected:
+    - out.npy

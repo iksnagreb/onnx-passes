@@ -43,6 +43,10 @@ class RangeEstimates(BaseModel, use_attribute_docstrings=True):
         """Set range information for value by name."""
         self.per_value[key] = value
 
+    def __contains__(self, key):
+        """Check whether there are range estimates for value by name."""
+        return key in self.per_value
+
     @classmethod
     def from_eval(cls, model: ir.Model, inputs: list) -> "RangeEstimates":
         """Gather heuristic range estimates from model evaluation."""
