@@ -92,6 +92,9 @@ class RangeEstimates(BaseModel, use_attribute_docstrings=True):
             if key in constants:
                 estimates[key] = Range(min=value, max=value)
             else:
-                estimates[key] = Range(min=value.min(0), max=value.max(0))
+                estimates[key] = Range(
+                    min=value.min(0, keepdims=True),
+                    max=value.max(0, keepdims=True)
+                )
 
         return estimates
