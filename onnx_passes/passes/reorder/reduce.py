@@ -2,6 +2,8 @@ from onnx_passes.base import Sequential
 from onnx_passes.rewrite import RewriteRule, RewriteRuleSetTemplate
 from onnx_passes.verify import Verify, tolerance
 
+from onnx_passes.passes.unbroadcast.elementwise import unbroadcast
+
 import onnx_ir as ir
 import numpy as np
 
@@ -64,6 +66,11 @@ class ReorderDistributiveReduce_v1(RewriteRuleSetTemplate, Verify):
         if (axes := ir.convenience.get_const_tensor(axes)) is not None:
             if x.shape is not None and x.shape.is_static():
                 if y.shape is not None and y.shape.is_static():
+                    # For constant input y, we can check further, considering
+                    # broadcasting of values.
+                    if (c := ir.convenience.get_const_tensor(y)) is not None:
+                        y = unbroadcast(c.numpy(), squeeze=False)
+
                     # Input y must be singleton in all reduction axes such that
                     # we can expand and reduce the same constant along these.
                     padded = (*((len(x.shape) - len(y.shape)) * [1]), *y.shape)
