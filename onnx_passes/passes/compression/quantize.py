@@ -423,6 +423,12 @@ class Quantize_v1(Transformation, Configurable, Verify):
                         if axis < 0:
                             quantization_axes[index] += len(axes)
 
+                        if not maximum.ndim > quantization_axes[index] >= 0:
+                            raise RuntimeError(
+                                f"Quantization axis {axis} is out of range for"
+                                f" {x.name} of shape {x.shape}."
+                            )
+
                     ranges[x] = (
                         np.min(
                             minimum,
@@ -464,6 +470,12 @@ class Quantize_v1(Transformation, Configurable, Verify):
                     for index, axis in enumerate(quantization_axes):
                         if axis < 0:
                             quantization_axes[index] += len(axes)
+
+                        if not maximum.ndim > quantization_axes[index] >= 0:
+                            raise RuntimeError(
+                                f"Quantization axis {axis} is out of range for"
+                                f" {x.name} of shape {x.shape}."
+                            )
 
                     ranges[x] = (
                         np.min(
@@ -609,6 +621,12 @@ class Quantize_v1(Transformation, Configurable, Verify):
             for index, axis in enumerate(quantization_axes):
                 if axis < 0:
                     quantization_axes[index] += len(axes)
+
+                if not maximum.ndim > quantization_axes[index] >= 0:
+                    raise RuntimeError(
+                        f"Quantization axis {axis} is out of range for"
+                        f" {x.name} of shape {x.shape}."
+                    )
 
             axes = tuple(axes - set(quantization_axes))
 
