@@ -193,9 +193,12 @@ class Quant_v1(OnnxOperator, domain=DOMAIN):
             # Else branch cannot be omitted, and it is not possible to raise
             # exceptions or assertions - fallback to NaN...
             else:
-                y = op.CastLike(
-                    op.Constant(value_float=np.nan),
-                    c
+                y = op.Expand(
+                    op.CastLike(
+                        op.Constant(value_float=np.nan),
+                        c
+                    ),
+                    op.Shape(c)
                 )
 
             # Clipping and rounding according to the selected rounding mode or
