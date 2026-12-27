@@ -250,7 +250,11 @@ class MultiThresholdMonotonicity(BaseModel, use_attribute_docstrings=True):
                         weights = np.astype(weights, np.float64)
 
                         weights = np.sign(np.pad(weights, {-1: (1, 0)}))
-                        difference = weights[..., 1:] - weights[..., :-1]
+                        difference = np.where(
+                            weights[..., 1:],
+                            weights[..., 1:] - weights[..., :-1],
+                            0.0
+                        )
 
                         monotonicity.increasing_segments[node.name] = int(
                             np.max(np.sum(difference > 0, axis=-1))
