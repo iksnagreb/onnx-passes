@@ -1,5 +1,5 @@
 from onnx_passes.base import Transformation, Configurable
-from onnx_passes.verify import Verify
+from onnx_passes.verify import Verify, tolerance
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,6 +21,7 @@ class BatchSize(BaseSettings, use_attribute_docstrings=True):
     )
 
 
+@tolerance
 class FixBatchSize_v1(Transformation, Verify, Configurable):
     """Set a static size for symbolic batch size placeholder dimensions."""
 
