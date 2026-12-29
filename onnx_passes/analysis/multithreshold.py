@@ -170,7 +170,7 @@ class MultiThresholdRange(BaseModel, use_attribute_docstrings=True):
                         levels = np.astype(levels, np.float64)
 
                         multithreshold_range.per_node[node.name] = float(
-                            np.max(levels) - np.min(levels)
+                            np.max(np.max(levels, -1) - np.min(levels, -1))
                         )
 
         return multithreshold_range
