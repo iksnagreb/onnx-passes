@@ -6,15 +6,15 @@ from pathlib import Path
 import onnx_ir as ir
 import numpy as np
 
-from onnx_passes.analysis.error import MaxAbsError
+from onnx_passes.analysis.error import MeanSquaredError
 
 
-class EvaluateMaxAbsError_v1(Analysis):
-    """Evaluate maximum absolute error of the model on reference data."""
+class EvaluateMeanSquaredError_v1(Analysis):
+    """Evaluate mean squared error of the model on reference data."""
 
-    metadata_key = "max_abs_error"
+    metadata_key = "mean_squared_error"
 
-    def analyze(self, model: ir.Model) -> MaxAbsError | None:
+    def analyze(self, model: ir.Model) -> MeanSquaredError | None:
         if self.config.analysis.inputs and self.config.analysis.expected:
             inputs = []
             expected = []
@@ -31,6 +31,6 @@ class EvaluateMaxAbsError_v1(Analysis):
 
             produced, _ = evaluate_model(model, inputs)
 
-            return MaxAbsError.from_outputs(produced, expected)
+            return MeanSquaredError.from_outputs(produced, expected)
 
         return None
