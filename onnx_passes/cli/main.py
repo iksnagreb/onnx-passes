@@ -3,6 +3,7 @@ from onnx_passes.base import Sequential, VerificationError
 
 from pathlib import Path
 from typing import Optional
+from os import environ
 
 import inspect
 import pydantic_settings
@@ -51,7 +52,7 @@ class OnnxPasses(Config, use_attribute_docstrings=True):
         cli_hide_none_type=True,
         nested_model_default_partial_update=True,
         # Load settings from YAML file if present. Can be overridden by CLI.
-        yaml_file="passes.yaml",
+        yaml_file=environ.get("ONNX_PASSES_SETTINGS", default="passes.yaml"),
         # Allow extra settings which could be picked up and managed by
         # individual passes
         extra="allow"
