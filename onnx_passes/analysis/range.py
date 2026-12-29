@@ -82,7 +82,15 @@ class RangeEstimates(BaseModel, use_attribute_docstrings=True):
                     if key not in values:
                         values[key] = value
                     else:
-                        values[key] = np.concat((values[key], value), axis=0)
+                        if value.ndim == 0 and values[key].ndim == 0:
+                            if value != values[key]:
+                                raise RuntimeError(
+                                    f"Inconsistent value for non-batched {key}"
+                                )
+                        else:
+                            values[key] = np.concat(
+                                (values[key], value), axis=0
+                            )
 
         # Generate range estimates by summarizing input, output and intermediate
         # values along the batch axis (constants are not summarized).
@@ -93,8 +101,8 @@ class RangeEstimates(BaseModel, use_attribute_docstrings=True):
                 estimates[key] = Range(min=value, max=value)
             else:
                 estimates[key] = Range(
-                    min=value.min(0, keepdims=True),
-                    max=value.max(0, keepdims=True)
+                    min=np.asarray(np.min(value, keepdims=True)),
+                    max=np.asarray(np.max(value, keepdims=True)),
                 )
 
         return estimates
