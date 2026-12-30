@@ -11,6 +11,48 @@ import math
 
 
 @tolerance
+class ExtractCommonMultiThresholdSign_v1(RewriteRule, Verify):
+    """Extract common sign along thresholding axis from step weights."""
+
+    @staticmethod
+    def pattern(op, x, thresholds, weights):
+        return op.MultiThreshold(x, thresholds, weights, _domain=CUSTOM_DOMAIN)
+
+    @staticmethod
+    def check(context, x, thresholds, weights):
+        if (weights := ir.convenience.get_const_tensor(weights)) is None:
+            return False
+
+        weights = weights.numpy()
+
+        if weights.ndim < 1:
+            return False
+
+        if np.all(weights >= 0):
+            return False
+
+        return np.all(np.abs(weights) * np.sign(weights[..., :1]) == weights)
+
+    @staticmethod
+    def rewrite(op, x, thresholds, weights):
+        # Extract constant parameter tensors as NumPy arrays: according to the
+        # match conditions these are never None and safe to access.
+        weights = ir.convenience.get_const_tensor(weights).numpy()  # noqa
+
+        # Separate absolute value and common sign of the step direction weights
+        # and insert sign as multiplication following the threshold operator.
+        sign = op.Constant(value=ir.tensor(np.sign(weights[..., 0])))
+        weights = op.Constant(value=ir.tensor(np.abs(weights)))
+
+        return op.Mul(
+            op.MultiThreshold(
+                x, thresholds, weights, _domain=CUSTOM_DOMAIN
+            ),
+            sign
+        )
+
+
+@tolerance
 class DecomposeIntoUnitStepsMultiThresholds_v1(RewriteRule, Verify):
     """Decompose non-unit step multithreshold functions.
 
@@ -230,6 +272,7 @@ class DecomposeMultiThresholds_v1(Sequential):
     """Apply multithreshold decomposition transformations."""
 
     passes = [
+        ExtractCommonMultiThresholdSign_v1,
         DecomposeIntoUnitStepsMultiThresholds_v1,
         DecomposeIntoMonotonicMultiThresholds_v1,
         # Note: Only selected normalization passes, especially not the threshold
