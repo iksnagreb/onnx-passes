@@ -25,8 +25,11 @@ class Range(BaseModel, arbitrary_types_allowed=True):
 
     @computed_field
     @property
-    def range(self) -> np.ndarray:
-        return np.asarray(self.max - self.min)
+    def range(self) -> np.ndarray | None:
+        try:
+            return np.asarray(self.max - self.min)
+        except:  # noqa: broad on purpose
+            return None
 
 
 class RangeEstimates(BaseModel, use_attribute_docstrings=True):
@@ -100,9 +103,12 @@ class RangeEstimates(BaseModel, use_attribute_docstrings=True):
             if key in constants:
                 estimates[key] = Range(min=value, max=value)
             else:
-                estimates[key] = Range(
-                    min=np.asarray(np.min(value, keepdims=True)),
-                    max=np.asarray(np.max(value, keepdims=True)),
-                )
+                try:
+                    estimates[key] = Range(
+                        min=np.asarray(np.min(value, keepdims=True)),
+                        max=np.asarray(np.max(value, keepdims=True)),
+                    )
+                except:  # noqa: broad on purpose
+                    del estimates.per_value[key]
 
         return estimates
