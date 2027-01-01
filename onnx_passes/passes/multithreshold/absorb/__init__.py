@@ -14,6 +14,7 @@ from onnx_passes.passes.multithreshold.absorb import pow
 from onnx_passes.passes.multithreshold.absorb import sign
 from onnx_passes.passes.multithreshold.absorb import gelu
 from onnx_passes.passes.multithreshold.absorb import silu
+from onnx_passes.passes.multithreshold.absorb import cast
 
 from onnx_passes.passes import reorder
 
@@ -36,6 +37,7 @@ class Absorb_v1(Sequential, Transformation):
         sign,
         gelu,
         silu,
+        cast,
         reorder
     ]
 
