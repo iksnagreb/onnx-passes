@@ -8,8 +8,8 @@ import pytest
 from onnx import helper, numpy_helper, TensorProto
 from onnx.reference import ReferenceEvaluator
 
-from onnx_passes.passes.base import Sequential
-from onnx_passes.passes.config import Config
+from onnx_passes.base import Sequential
+from onnx_passes.config import Config
 
 QONNX_DOMAIN = "qonnx.custom_op.general"
 BREVITAS_DOMAIN = "onnx.brevitas"
